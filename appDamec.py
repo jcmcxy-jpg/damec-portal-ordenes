@@ -38,7 +38,7 @@ df_global = cargar_datos()
 # Obtener lista de responsables limpios del Excel
 lista_responsables = sorted(df_global["Responsable"].dropna().unique().tolist())
 
-# --- DICIOnario DE CREDENCIALES ESTABLECIDAS ---
+# --- DICCIONARIO DE CREDENCIALES ESTABLECIDAS ---
 credenciales = {
     "Administrador (Global)": "Admin2026*",
     "AC": "Damec1*",
@@ -79,7 +79,6 @@ if not st.session_state.autenticado:
             btn_login = st.form_submit_button("Ingresar al Portal", use_container_width=True)
             
             if btn_login:
-                # Validar la contraseña correspondiente
                 if usuario_ingreso in credenciales and credenciales[usuario_ingreso] == password_ingreso:
                     st.session_state.autenticado = True
                     st.session_state.usuario_actual = usuario_ingreso
@@ -111,32 +110,39 @@ if st.sidebar.button("🚪 Cerrar Sesión"):
     st.rerun()
 
 st.sidebar.markdown("---")
-st.sidebar.header("🔍 Filtros Avanzados")
+st.sidebar.header("🔍 Buscador y Filtros Avanzados")
 
+# 1. Buscador tipo lupa por Secuencia
+busqueda_secuencia = st.sidebar.text_input("🔍 Buscar por Secuencia", "")
+
+# 2. Control de acceso base (Row Level Security o Global Admin)
 if usuario_actual == "Administrador (Global)":
     df_usuario = df_global.copy()
-    lista_resp_filtro = ["Todos"] + lista_responsables
-    resp_seleccionado = st.sidebar.selectbox("Filtrar por Responsable", lista_resp_filtro)
-    if resp_seleccionado != "Todos":
-        df_usuario = df_usuario[df_usuario["Responsable"] == resp_seleccionado]
+    resp_seleccionados = st.sidebar.multiselect("Filtrar por Responsable", lista_responsables)
+    if resp_seleccionados:
+        df_usuario = df_usuario[df_usuario["Responsable"].isin(resp_seleccionados)]
 else:
     df_usuario = df_global[df_global["Responsable"] == usuario_actual].copy()
 
-lista_arl = ["Todas"] + sorted(df_usuario["ARL"].dropna().unique().tolist())
-arl_seleccionada = st.sidebar.selectbox("Filtrar por ARL", lista_arl)
+# Aplicar buscador por secuencia si se ingresa texto
+if busqueda_secuencia.strip() != "":
+    df_usuario = df_usuario[df_usuario["Secuencia"].astype(str).str.contains(busqueda_secuencia.strip(), case=False, na=False)]
 
-lista_empresa = ["Todas"] + sorted(df_usuario["Empresa"].dropna().unique().tolist())
-empresa_seleccionada = st.sidebar.selectbox("Filtrar por Empresa", lista_empresa)
+# 3. Filtros Avanzados Multiselección Condicionales (Cascada)
+arl_opciones = sorted(df_usuario["ARL"].dropna().unique().tolist())
+arl_seleccionadas = st.sidebar.multiselect("Filtrar por ARL", arl_opciones)
+if arl_seleccionadas:
+    df_usuario = df_usuario[df_usuario["ARL"].isin(arl_seleccionadas)]
 
-lista_estados = ["Todas"] + sorted(df_usuario["Estado de vencimiento"].dropna().unique().tolist())
-estado_seleccionado = st.sidebar.selectbox("Filtrar por Estado de Vencimiento", lista_estados)
+empresa_opciones = sorted(df_usuario["Empresa"].dropna().unique().tolist())
+empresa_seleccionadas = st.sidebar.multiselect("Filtrar por Empresa", empresa_opciones)
+if empresa_seleccionadas:
+    df_usuario = df_usuario[df_usuario["Empresa"].isin(empresa_seleccionadas)]
 
-if arl_seleccionada != "Todas":
-    df_usuario = df_usuario[df_usuario["ARL"] == arl_seleccionada]
-if empresa_seleccionada != "Todas":
-    df_usuario = df_usuario[df_usuario["Empresa"] == empresa_seleccionada]
-if estado_seleccionado != "Todas":
-    df_usuario = df_usuario[df_usuario["Estado de vencimiento"] == estado_seleccionado]
+estado_opciones = sorted(df_usuario["Estado de vencimiento"].dropna().unique().tolist())
+estado_seleccionados = st.sidebar.multiselect("Filtrar por Estado de Vencimiento", estado_opciones)
+if estado_seleccionados:
+    df_usuario = df_usuario[df_usuario["Estado de vencimiento"].isin(estado_seleccionados)]
 
 # Botón para sincronizar datos
 if st.sidebar.button("🔄 Sincronizar con Google Sheets"):
@@ -145,9 +151,9 @@ if st.sidebar.button("🔄 Sincronizar con Google Sheets"):
 
 # --- VALIDACIÓN DE DATOS ---
 if df_usuario.empty:
-    st.warning("No hay registros que coincidan con los filtros seleccionados.")
+    st.warning("No hay registros que coincidan con los filtros o la búsqueda seleccionada.")
 else:
-    # --- PANEL 1: MÉTRICAS PRINCIPALES ---
+    # --- PANEL 1: MÉTRICAS PRINCIPALES (Incluyendo En Proceso) ---
     titulo_panel = "Resumen Global (Administrador)" if usuario_actual == "Administrador (Global)" else f"Resumen de Gestión: {usuario_actual}"
     st.subheader(f"📈 {titulo_panel}")
     
@@ -158,27 +164,56 @@ else:
     t_ordenes, t_horas = len(df_usuario), df_usuario["Horas"].sum()
     v_ordenes, v_horas = calcular_metricas(df_usuario, "Vencida")
     pv_ordenes, pv_horas = calcular_metricas(df_usuario, "Por vencerse")
+    ep_ordenes, ep_horas = calcular_metricas(df_usuario, "en proceso")
     fac_ordenes, fac_horas = calcular_metricas(df_usuario, "Facturado")
     ent_ordenes, ent_horas = calcular_metricas(df_usuario, "En tiempos")
     can_ordenes, can_horas = calcular_metricas(df_usuario, "Cancelado")
 
-    col1, col2, col3, col4, col5, col6 = st.columns(6)
+    # Primera fila de métricas
+    col1, col2, col3, col4 = st.columns(4)
     col1.metric("Total Órdenes", t_ordenes, f"{t_horas} hrs")
     col2.metric("Vencidas", v_ordenes, f"{v_horas} hrs", delta_color="inverse")
     col3.metric("Por Vencerse", pv_ordenes, f"{pv_horas} hrs")
-    col4.metric("Facturadas", fac_ordenes, f"{fac_horas} hrs")
-    col5.metric("En Tiempos", ent_ordenes, f"{ent_horas} hrs")
-    col6.metric("Canceladas", can_ordenes, f"{can_horas} hrs")
+    col4.metric("En Proceso", ep_ordenes, f"{ep_horas} hrs")
+
+    # Segunda fila de métricas
+    col5, col6, col7 = st.columns(3)
+    col5.metric("Facturadas", fac_ordenes, f"{fac_horas} hrs")
+    col6.metric("En Tiempos", ent_ordenes, f"{ent_horas} hrs")
+    col7.metric("Canceladas", can_ordenes, f"{can_horas} hrs")
 
     st.markdown("---")
 
-    # --- PANEL 2: CONSOLIDADO POR ARL ---
+    # --- PANEL 2: CONSOLIDADO POR ARL (Mitad de ancho + Gráfico de Aro Porcentual) ---
     st.subheader("🏢 Consolidado por ARL")
+    
     df_arl = df_usuario.groupby("ARL").agg(
         Total_Ordenes=("Secuencia", "count"),
         Total_Horas=("Horas", "sum")
     ).reset_index()
-    st.dataframe(df_arl, use_container_width=True)
+
+    col_arl1, col_arl2 = st.columns(2)
+
+    with col_arl1:
+        st.markdown("##### Tabla de Resumen por ARL")
+        st.dataframe(df_arl, use_container_width=True)
+
+    with col_arl2:
+        st.markdown("##### Distribución Porcentual de Órdenes por ARL")
+        color_arl_map = {
+            "ARL SURA": "#52B788",       # Verde Claro
+            "ARL Colsanitas": "#F4A261", # Naranja
+            "ARL Bolívar": "#ADB5BD"     # Gris claro
+        }
+        fig_arl_aro = px.pie(
+            df_arl, 
+            names="ARL", 
+            values="Total_Ordenes", 
+            hole=0.4,
+            color="ARL",
+            color_discrete_map=color_arl_map
+        )
+        st.plotly_chart(fig_arl_aro, use_container_width=True)
 
     st.markdown("---")
 
@@ -192,7 +227,8 @@ else:
             "Facturado": "#1B4332",       # Verde oscuro
             "En tiempos": "#52B788",      # Verde claro
             "Vencida": "#9D0208",         # Rojo oscuro
-            "Por vencerse": "#E56B6F"     # Rojo claro
+            "Por vencerse": "#E56B6F",    # Rojo claro
+            "en proceso": "#0096C7"       # Azul corporativo para en proceso
         }
         fig_estado = px.pie(
             df_usuario, 
