@@ -39,6 +39,32 @@ MAPA_MESES = {
     12: "12 - Dic",
 }
 
+NORMALIZACION_CLASIFICACION = {
+    "cancelado": "Cancelado",
+    "cancelada": "Cancelado",
+    "en proceso": "en proceso",
+    "facturado": "facturado",
+    "facturada": "facturado",
+    "pendiente": "pendiente",
+}
+
+COLOR_CLASIFICACION_MAP = {
+    "Cancelado": "#000000",   # Negro
+    "en proceso": "#0096C7",  # Azul corporativo
+    "facturado": "#1B4332",   # Verde oscuro
+    "pendiente": "#E56B6F",   # Rojo suave
+}
+
+
+def normalizar_clasificacion(valor):
+    if pd.isna(valor):
+        return None
+    texto = str(valor).strip()
+    if not texto:
+        return None
+    return NORMALIZACION_CLASIFICACION.get(texto.lower(), texto)
+
+
 # --- CARGA Y PREPARACIÓN DE DATOS DESDE GOOGLE SHEETS ---
 @st.cache_data(ttl=60)
 def cargar_datos():
@@ -47,16 +73,13 @@ def cargar_datos():
     df = pd.read_csv(url_csv)
     df = df.dropna(how="all")
 
-    # Asegurar que 'Horas' sea numérica
     if "Horas" in df.columns:
         df["Horas"] = pd.to_numeric(df["Horas"], errors="coerce").fillna(0)
 
-    # Convertir nuevas columnas de fecha
     for col_fecha in ["Fecha de Planificación", "Fecha de Ejecución"]:
         if col_fecha in df.columns:
             df[col_fecha] = pd.to_datetime(df[col_fecha], dayfirst=True, errors="coerce")
 
-    # Columnas auxiliares derivadas de Fecha de Planificación (por defecto)
     if "Fecha de Planificación" in df.columns:
         df["Año_Plan"] = df["Fecha de Planificación"].dt.year.dropna().astype(int)
         df["Mes_Plan"] = df["Fecha de Planificación"].dt.month.map(MAPA_MESES)
@@ -67,11 +90,22 @@ def cargar_datos():
         df["Mes_Ejec"] = df["Fecha de Ejecución"].dt.month.map(MAPA_MESES)
         df["Periodo_Ejec"] = df["Fecha de Ejecución"].dt.to_period("M").astype(str)
 
+    # Columna de clasificación requerida ("Cancelado, en proceso, facturado, pendiente")
+    col_origen_clase = None
+    for candidata in ["Tipo", "Estatus", "Estado de vencimiento"]:
+        if candidata in df.columns:
+            col_origen_clase = candidata
+            break
+
+    if col_origen_clase:
+        df["Clasificacion_Orden"] = df[col_origen_clase].apply(normalizar_clasificacion)
+    else:
+        df["Clasificacion_Orden"] = "Sin clasificar"
+
     return df
 
-df_global = cargar_datos()
 
-# Obtener lista de responsables limpios
+df_global = cargar_datos()
 lista_responsables = sorted(df_global["Responsable"].dropna().unique().tolist())
 
 # --- DICCIONARIO DE CREDENCIALES ESTABLECIDAS ---
@@ -126,7 +160,6 @@ if not st.session_state.autenticado:
 # --- APLICACIÓN PRINCIPAL (UNA VEZ AUTENTICADO) ---
 usuario_actual = st.session_state.usuario_actual
 
-# Encabezado y Logotipo
 col_head1, col_head2 = st.columns([4, 1])
 with col_head1:
     st.title("📊 Portal de Gestión de Órdenes - DAMEC SAS (Cloud)")
@@ -148,39 +181,34 @@ if st.sidebar.button("🚪 Cerrar Sesión"):
 st.sidebar.markdown("---")
 st.sidebar.header("🔍 Buscador y Filtros Avanzados")
 
-# Selector de columna de fecha base para filtros de Año/Mes y gráfica temporal
 columnas_fecha_disp = [c for c in ["Fecha de Planificación", "Fecha de Ejecución"] if c in df_global.columns]
 tipo_fecha_sel = st.sidebar.selectbox(
     "Columna de fecha de referencia",
-    columnas_fecha_disp if columnas_fecha_disp else ["Fecha de Planificación"]
+    columnas_fecha_disp if columnas_fecha_disp else ["Fecha de Planificación"],
 )
 
 col_anio = "Año_Plan" if tipo_fecha_sel == "Fecha de Planificación" else "Año_Ejec"
 col_mes = "Mes_Plan" if tipo_fecha_sel == "Fecha de Planificación" else "Mes_Ejec"
 col_periodo = "Periodo_Plan" if tipo_fecha_sel == "Fecha de Planificación" else "Periodo_Ejec"
 
-# 1. Buscador tipo lupa por Secuencia
 busqueda_secuencia = st.sidebar.text_input("🔍 Buscar por Secuencia", "")
 
-# 2. Control de acceso base (Row Level Security o Global Admin)
 if usuario_actual == "Administrador (Global)":
     df_usuario = df_global.copy()
     resp_seleccionados = st.sidebar.multiselect(
         "Filtrar por Responsable",
-        sorted(df_usuario["Responsable"].dropna().unique().tolist())
+        sorted(df_usuario["Responsable"].dropna().unique().tolist()),
     )
     if resp_seleccionados:
         df_usuario = df_usuario[df_usuario["Responsable"].isin(resp_seleccionados)]
 else:
     df_usuario = df_global[df_global["Responsable"] == usuario_actual].copy()
 
-# Aplicar buscador por secuencia si se ingresa texto
 if busqueda_secuencia.strip() != "":
     df_usuario = df_usuario[
         df_usuario["Secuencia"].astype(str).str.contains(busqueda_secuencia.strip(), case=False, na=False)
     ]
 
-# 3. Filtros multiselección en cascada: Año, Mes, ARL, Empresa, Estado de vencimiento
 if col_anio in df_usuario.columns:
     anios_disp = sorted(df_usuario[col_anio].dropna().unique().tolist())
     anios_sel = st.sidebar.multiselect("Filtrar por Año", anios_disp)
@@ -208,7 +236,6 @@ estado_seleccionados = st.sidebar.multiselect("Filtrar por Estado de Vencimiento
 if estado_seleccionados:
     df_usuario = df_usuario[df_usuario["Estado de vencimiento"].isin(estado_seleccionados)]
 
-# Botón para sincronizar datos
 if st.sidebar.button("🔄 Sincronizar con Google Sheets"):
     st.cache_data.clear()
     st.rerun()
@@ -322,32 +349,51 @@ else:
 
     st.markdown("---")
 
-    # --- GRÁFICA DE COLUMNAS POR AÑO Y MES (FECHA PLANIFICACIÓN / EJECUCIÓN) ---
-    st.subheader(f"🗓️ Consolidado de Horas por Año y Mes ({tipo_fecha_sel})")
+    # --- GRÁFICA DE COLUMNAS POR AÑO Y MES CLASIFICADA POR TIPO/ESTADO DE ORDEN ---
+    st.subheader(f"🗓️ Horas por Año y Mes Clasificadas por Orden ({tipo_fecha_sel})")
+
+    modo_barras = st.radio(
+        "Visualización de barras por clasificación",
+        ["Agrupadas (lado a lado)", "Apiladas"],
+        horizontal=True,
+    )
+    barmode_sel = "group" if modo_barras == "Agrupadas (lado a lado)" else "stack"
 
     if col_periodo in df_usuario.columns:
-        df_tiempo = (
-            df_usuario.dropna(subset=[col_periodo])
-            .groupby(col_periodo, as_index=False)["Horas"]
+        df_tiempo_cat = (
+            df_usuario.dropna(subset=[col_periodo, "Clasificacion_Orden"])
+            .groupby([col_periodo, "Clasificacion_Orden"], as_index=False)["Horas"]
             .sum()
             .sort_values(col_periodo)
         )
-        df_tiempo = df_tiempo[df_tiempo[col_periodo] != "NaT"]
+        df_tiempo_cat = df_tiempo_cat[df_tiempo_cat[col_periodo] != "NaT"]
+        df_tiempo_cat = df_tiempo_cat[df_tiempo_cat["Horas"] > 0]
 
-        if not df_tiempo.empty:
+        if not df_tiempo_cat.empty:
             fig_tiempo = px.bar(
-                df_tiempo,
+                df_tiempo_cat,
                 x=col_periodo,
                 y="Horas",
+                color="Clasificacion_Orden",
+                barmode=barmode_sel,
                 text="Horas",
-                labels={col_periodo: "Año - Mes", "Horas": "Total Horas"},
-                title=f"Horas Consolidadas por Año y Mes ({tipo_fecha_sel})",
-                color_discrete_sequence=["#005F73"],
+                labels={
+                    col_periodo: "Año - Mes",
+                    "Horas": "Total Horas",
+                    "Clasificacion_Orden": "Clasificación de Orden",
+                },
+                title=f"Horas por Año y Mes según Clasificación ({tipo_fecha_sel})",
+                color_discrete_map=COLOR_CLASIFICACION_MAP,
             )
-            fig_tiempo.update_traces(textposition="outside", texttemplate="%{text:,.1f}h")
+            fig_tiempo.update_traces(
+                textposition="inside",
+                texttemplate="%{text:,.1f}h",
+                insidetextanchor="middle",
+            )
+            fig_tiempo.update_layout(uniformtext_minsize=8, uniformtext_mode="show")
             st.plotly_chart(fig_tiempo, use_container_width=True)
         else:
-            st.info(f"No hay fechas válidas registradas en '{tipo_fecha_sel}' para los filtros actuales.")
+            st.info(f"No hay horas con fecha válida en '{tipo_fecha_sel}' para los filtros actuales.")
     else:
         st.info(f"No se encontró la columna '{tipo_fecha_sel}' en la hoja de Google.")
 
