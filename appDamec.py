@@ -90,7 +90,6 @@ def cargar_datos():
         df["Mes_Ejec"] = df["Fecha de Ejecución"].dt.month.map(MAPA_MESES)
         df["Periodo_Ejec"] = df["Fecha de Ejecución"].dt.to_period("M").astype(str)
 
-    # Clasificación directa desde la columna "Estatus"
     if "Estatus" in df.columns:
         df["Clasificacion_Orden"] = df["Estatus"].apply(normalizar_estatus)
     else:
@@ -115,7 +114,6 @@ credenciales = {
     "JSV": "Damec2*",
     "DCV": "Damec6*"
 }
-
 
 # --- GESTIÓN DE SESIÓN ---
 if "autenticado" not in st.session_state:
@@ -295,3 +293,135 @@ else:
             "ARL Bolívar": "#ADB5BD",    # Gris claro
         }
         fig_arl_aro = px.pie(
+            df_arl,
+            names="ARL",
+            values="Total_Ordenes",
+            hole=0.4,
+            color="ARL",
+            color_discrete_map=color_arl_map,
+        )
+        st.plotly_chart(fig_arl_aro, use_container_width=True)
+
+    st.markdown("---")
+
+    # --- GRÁFICAS DE GESTIÓN ---
+    col_g1, col_g2 = st.columns(2)
+
+    with col_g1:
+        st.subheader("Estado de las Órdenes")
+        color_map = {
+            "Cancelado": "#000000",       # Negro
+            "Facturado": "#1B4332",       # Verde oscuro
+            "En tiempos": "#52B788",      # Verde claro
+            "Vencida": "#9D0208",         # Rojo oscuro
+            "Por vencerse": "#E56B6F",    # Rojo claro
+            "en proceso": "#0096C7",      # Azul
+        }
+        fig_estado = px.pie(
+            df_usuario,
+            names="Estado de vencimiento",
+            hole=0.4,
+            color="Estado de vencimiento",
+            color_discrete_map=color_map,
+        )
+        st.plotly_chart(fig_estado, use_container_width=True)
+
+    with col_g2:
+        st.subheader("Distribución de Horas por Empresa y ARL")
+        fig_empresa = px.bar(
+            df_usuario,
+            x="Empresa",
+            y="Horas",
+            color="ARL",
+            barmode="group",
+            text="Horas",
+            title="Horas por Empresa (Agrupado por ARL)",
+        )
+        fig_empresa.update_traces(textposition="inside", texttemplate="%{text}h")
+        st.plotly_chart(fig_empresa, use_container_width=True)
+
+    st.markdown("---")
+
+    # --- GRÁFICA DE COLUMNAS APILADAS POR AÑO Y MES SEGÚN ESTATUS ---
+    st.subheader(f"🗓️ Columnas Apiladas: Horas por Año y Mes según Estatus ({tipo_fecha_sel})")
+
+    if col_periodo in df_usuario.columns:
+        df_tiempo_cat = (
+            df_usuario.dropna(subset=[col_periodo, "Clasificacion_Orden"])
+            .groupby([col_periodo, "Clasificacion_Orden"], as_index=False)["Horas"]
+            .sum()
+            .sort_values(col_periodo)
+        )
+        df_tiempo_cat = df_tiempo_cat[df_tiempo_cat[col_periodo] != "NaT"]
+        df_tiempo_cat = df_tiempo_cat[df_tiempo_cat["Horas"] > 0]
+
+        if not df_tiempo_cat.empty:
+            fig_tiempo = px.bar(
+                df_tiempo_cat,
+                x=col_periodo,
+                y="Horas",
+                color="Clasificacion_Orden",
+                barmode="stack",
+                text="Horas",
+                labels={
+                    col_periodo: "Año - Mes",
+                    "Horas": "Total Horas",
+                    "Clasificacion_Orden": "Estatus",
+                },
+                title=f"Columnas Apiladas: Horas por Año y Mes según Estatus ({tipo_fecha_sel})",
+                color_discrete_map=COLOR_ESTATUS_MAP,
+            )
+            fig_tiempo.update_traces(
+                textposition="inside",
+                texttemplate="%{text:,.1f}h",
+                insidetextanchor="middle",
+            )
+            fig_tiempo.update_layout(uniformtext_minsize=8, uniformtext_mode="show")
+            st.plotly_chart(fig_tiempo, use_container_width=True)
+        else:
+            st.info(f"No hay horas con fecha válida en '{tipo_fecha_sel}' para los filtros actuales.")
+    else:
+        st.info(f"No se encontró la columna '{tipo_fecha_sel}' en la hoja de Google.")
+
+    # --- GRÁFICO RADIAL EXCLUSIVO PARA ADMINISTRADOR (GLOBAL) ---
+    if usuario_actual == "Administrador (Global)":
+        st.markdown("---")
+        st.subheader("🎯 Gráfico Radial: Horas por Responsable (Administrador)")
+
+        df_resp_horas = (
+            df_usuario.groupby("Responsable", dropna=False, as_index=False)["Horas"]
+            .sum()
+            .sort_values("Horas", ascending=False)
+        )
+
+        if not df_resp_horas.empty:
+            fig_radial = px.bar_polar(
+                df_resp_horas,
+                r="Horas",
+                theta="Responsable",
+                color="Responsable",
+                title="Suma de Horas por Responsable",
+                color_discrete_sequence=px.colors.sequential.Teal,
+            )
+            fig_radial.update_layout(polar=dict(radialaxis=dict(visible=True)))
+            st.plotly_chart(fig_radial, use_container_width=True)
+
+    st.markdown("---")
+
+    # --- TABLA DETALLADA Y DESCARGA ---
+    st.subheader("📋 Detalle de Órdenes Filtradas")
+    st.dataframe(df_usuario, use_container_width=True)
+
+    def convertir_a_excel(df):
+        output = BytesIO()
+        with pd.ExcelWriter(output, engine="openpyxl") as writer:
+            df.to_excel(writer, index=False, sheet_name="Mis_Ordenes")
+        return output.getvalue()
+
+    excel_data = convertir_a_excel(df_usuario)
+    st.download_button(
+        label="📥 Descargar órdenes filtradas en Excel",
+        data=excel_data,
+        file_name="Reporte_Ordenes.xlsx",
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
